@@ -446,6 +446,7 @@
         <th>Saída</th>
         <th>Valor</th>
         <th>Pago</th>
+        <th>Forma</th>
         <th>Restante</th>
         <th>Confirmação</th>
         <th></th>
@@ -465,6 +466,7 @@
         <th>Horas Extras</th>
         <th>Valor</th>
         <th>Pago</th>
+        <th>Forma</th>
         <th>Restante</th>
         <th>Confirmação</th>
         <th></th>
@@ -488,6 +490,13 @@
   </div>
 
   <div id="status"></div>
+
+  <h2>🔍 Buscar Funcionário</h2>
+  <div class="data-fields">
+    <input type="text" id="buscaNome" placeholder="Nome do funcionário" style="width:180px;">
+    <button onclick="buscarFuncionario()">Buscar</button>
+  </div>
+  <div id="buscaResultado"></div>
 
   <div id="relatorio" style="display:none;">
     <div id="cabecalhoPDF">
@@ -515,6 +524,8 @@
       <div class="resumo-item"><div class="label">Total pago</div><div class="valor" id="repPago">R$ 0,00</div></div>
       <div class="resumo-item"><div class="label">Total restante</div><div class="valor" id="repRestante">R$ 0,00</div></div>
       <div class="resumo-item"><div class="label">Dias registrados</div><div class="valor" id="repDias">0</div></div>
+      <div class="resumo-item"><div class="label">Pago via Pix</div><div class="valor" id="repPix">R$ 0,00</div></div>
+      <div class="resumo-item"><div class="label">Pago em Dinheiro</div><div class="valor" id="repDinheiro">R$ 0,00</div></div>
     </div>
     <h2>Histórico por dia</h2>
     <div class="report-list" id="repLista"></div>
@@ -837,6 +848,13 @@ function novaLinhaFunc(dados = {}) {
     <td><input type="text" value="${dados.horario2||''}" placeholder="Ex: 18:00"></td>
     <td><input type="number" class="valor" value="${dados.valor||''}" placeholder="0,00" oninput="calcularFunc(this)"></td>
     <td><input type="number" class="pago" value="${dados.pago||''}" placeholder="0,00" oninput="calcularFunc(this)"></td>
+    <td>
+      <select class="forma">
+        <option value="" ${!dados.forma ? 'selected' : ''}>—</option>
+        <option value="Pix" ${dados.forma==='Pix' ? 'selected' : ''}>Pix</option>
+        <option value="Dinheiro" ${dados.forma==='Dinheiro' ? 'selected' : ''}>Dinheiro</option>
+      </select>
+    </td>
     <td class="restante">R$ 0,00</td>
     <td class="celula-assinatura"></td>
     <td><button class="danger" onclick="this.closest('tr').remove(); calcularFinal();" style="padding:4px 8px;">✕</button></td>
@@ -853,6 +871,13 @@ function novaLinhaExtra(dados = {}) {
     <td><input type="text" value="${dados.horas||''}" placeholder="Ex: 2h"></td>
     <td><input type="number" class="valor" value="${dados.valor||''}" placeholder="0,00" oninput="calcularExtra(this)"></td>
     <td><input type="number" class="pago" value="${dados.pago||''}" placeholder="0,00" oninput="calcularExtra(this)"></td>
+    <td>
+      <select class="forma">
+        <option value="" ${!dados.forma ? 'selected' : ''}>—</option>
+        <option value="Pix" ${dados.forma==='Pix' ? 'selected' : ''}>Pix</option>
+        <option value="Dinheiro" ${dados.forma==='Dinheiro' ? 'selected' : ''}>Dinheiro</option>
+      </select>
+    </td>
     <td class="restante">R$ 0,00</td>
     <td class="celula-assinatura"></td>
     <td><button class="danger" onclick="this.closest('tr').remove(); calcularFinal();" style="padding:4px 8px;">✕</button></td>
@@ -909,6 +934,7 @@ function coletarDados() {
       nome: inputs[0].value, funcao: inputs[1].value,
       horario1: inputs[2].value, horario2: inputs[3].value,
       valor: inputs[4].value, pago: inputs[5].value,
+      forma: tr.querySelector('.forma') ? tr.querySelector('.forma').value : '',
       confirmadoPor: tr.dataset.confirmadoPor || '',
       confirmadoCor: tr.dataset.confirmadoCor || '',
       confirmadoEm: tr.dataset.confirmadoEm || ''
@@ -919,6 +945,7 @@ function coletarDados() {
     return {
       nome: inputs[0].value, horas: inputs[1].value,
       valor: inputs[2].value, pago: inputs[3].value,
+      forma: tr.querySelector('.forma') ? tr.querySelector('.forma').value : '',
       confirmadoPor: tr.dataset.confirmadoPor || '',
       confirmadoCor: tr.dataset.confirmadoCor || '',
       confirmadoEm: tr.dataset.confirmadoEm || ''
@@ -1035,6 +1062,66 @@ function limparTudo() {
 
 let todasLinhasRelatorio = [];
 
+async function buscarFuncionario() {
+  const termo = document.getElementById('buscaNome').value.trim().toLowerCase();
+  const resultadoDiv = document.getElementById('buscaResultado');
+
+  if (!termo) {
+    resultadoDiv.innerHTML = '<p style="font-size:12px; color:#888;">Digite um nome para buscar.</p>';
+    return;
+  }
+  if (!db) {
+    resultadoDiv.innerHTML = '<p style="font-size:12px; color:#888;">Banco de dados não configurado ainda.</p>';
+    return;
+  }
+
+  resultadoDiv.innerHTML = '<p style="font-size:12px; color:#888;">Buscando...</p>';
+
+  try {
+    const snap = await db.ref(`empresas/${empresaAtual}/dias`).once('value');
+    const todosDias = snap.val() || {};
+    const ocorrencias = [];
+
+    Object.keys(todosDias).forEach(dataLabel => {
+      const dados = todosDias[dataLabel];
+      [...(dados.funcionarios||[]).map(f => ({...f, tipo:'Funcionário'})), ...(dados.extras||[]).map(f => ({...f, tipo:'Hora Extra'}))].forEach(item => {
+        if (item.nome && item.nome.toLowerCase().includes(termo)) {
+          ocorrencias.push({
+            data: dataLabel,
+            tipo: item.tipo,
+            valor: parseFloat(item.valor) || 0,
+            pago: parseFloat(item.pago) || 0,
+            forma: item.forma || '—'
+          });
+        }
+      });
+    });
+
+    ocorrencias.sort((a,b) => a.data.localeCompare(b.data));
+
+    if (ocorrencias.length === 0) {
+      resultadoDiv.innerHTML = '<p style="font-size:12px; color:#888;">Nenhum registro encontrado para esse nome.</p>';
+      return;
+    }
+
+    let totalValor = 0, totalPago = 0;
+    let html = `<p style="font-size:12px; color:#555; margin-bottom:8px;">${ocorrencias.length} dia(s) encontrado(s):</p>`;
+    ocorrencias.forEach(o => {
+      totalValor += o.valor;
+      totalPago += o.pago;
+      html += `
+        <div class="report-item">
+          <span>${o.data.split('-').reverse().join('/')} — ${o.tipo} (${o.forma})</span>
+          <span>${formatarMoeda(o.valor)}</span>
+        </div>`;
+    });
+    html += `<div class="report-item" style="font-weight:bold;"><span>Total</span><span>${formatarMoeda(totalValor)} (pago: ${formatarMoeda(totalPago)})</span></div>`;
+    resultadoDiv.innerHTML = html;
+  } catch(e) {
+    resultadoDiv.innerHTML = '<p style="font-size:12px; color:#c04444;">Erro ao buscar: ' + (e && e.message ? e.message : String(e)) + '</p>';
+  }
+}
+
 async function gerarRelatorio() {
   const rep = document.getElementById('relatorio');
   rep.style.display = 'block';
@@ -1052,15 +1139,18 @@ async function gerarRelatorio() {
 
     Object.keys(todosDias).forEach(dataLabel => {
       const dados = todosDias[dataLabel];
-      let diaTotal = 0, diaPago = 0, diaExtras = 0;
+      let diaTotal = 0, diaPago = 0, diaExtras = 0, diaPix = 0, diaDinheiro = 0;
       [...(dados.funcionarios||[]), ...(dados.extras||[])].forEach(item => {
         diaTotal += parseFloat(item.valor) || 0;
-        diaPago += parseFloat(item.pago) || 0;
+        const pagoItem = parseFloat(item.pago) || 0;
+        diaPago += pagoItem;
+        if (item.forma === 'Pix') diaPix += pagoItem;
+        if (item.forma === 'Dinheiro') diaDinheiro += pagoItem;
       });
       (dados.extras || []).forEach(item => {
         diaExtras += parseFloat(item.valor) || 0;
       });
-      linhas.push({ data: dataLabel, total: diaTotal, pago: diaPago, restante: diaTotal - diaPago, salvoPor: dados.salvoPor, extras: diaExtras });
+      linhas.push({ data: dataLabel, total: diaTotal, pago: diaPago, restante: diaTotal - diaPago, salvoPor: dados.salvoPor, extras: diaExtras, pix: diaPix, dinheiro: diaDinheiro });
     });
 
     linhas.sort((a,b) => a.data.localeCompare(b.data));
@@ -1124,17 +1214,21 @@ function filtrarRelatorio(periodo, botao) {
 }
 
 function renderizarRelatorioFiltrado(linhas) {
-  let totalGeral = 0, totalPago = 0, totalRestante = 0;
+  let totalGeral = 0, totalPago = 0, totalRestante = 0, totalPix = 0, totalDinheiro = 0;
   linhas.forEach(l => {
     totalGeral += l.total;
     totalPago += l.pago;
     totalRestante += l.restante;
+    totalPix += l.pix || 0;
+    totalDinheiro += l.dinheiro || 0;
   });
 
   document.getElementById('repTotal').textContent = formatarMoeda(totalGeral);
   document.getElementById('repPago').textContent = formatarMoeda(totalPago);
   document.getElementById('repRestante').textContent = formatarMoeda(totalRestante);
   document.getElementById('repDias').textContent = linhas.length;
+  document.getElementById('repPix').textContent = formatarMoeda(totalPix);
+  document.getElementById('repDinheiro').textContent = formatarMoeda(totalDinheiro);
 
   const repLista = document.getElementById('repLista');
   repLista.innerHTML = linhas.length ? '' : '<p>Nenhum dia neste período.</p>';
